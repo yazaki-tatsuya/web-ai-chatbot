@@ -1,0 +1,91 @@
+# Gate rehearsal only. Real access requires approval.
+# Create separately, initially disabled. Requires external resource checks.
+trigger: none
+pr: none
+parameters:
+- name: ciId
+  displayName: Successful main CI run ID (not display number)
+  type: string
+  default: '0'
+- name: commit
+  displayName: Exact approved main SHA
+  type: string
+  default: unset
+- name: digest
+  displayName: Approved SHA-256 of app.zip
+  type: string
+  default: unset
+
+pool:
+  vmImage: ubuntu-24.04
+
+stages:
+- stage: Inspect
+  condition: and(succeeded(), eq(variables['Build.Reason'], 'Manual'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+  jobs:
+  - job: InspectCandidate
+    steps:
+    - checkout: self
+      clean: true
+      fetchDepth: 2
+      fetchTags: false
+      persistCredentials: false
+    - task: DownloadPipelineArtifact@2
+      inputs:
+        buildType: specific
+        project: $(System.TeamProjectId)
+        definition: '12'
+        buildVersionToDownload: specific
+        pipelineId: ${{ parameters.ciId }}
+        artifactName: web-release
+        targetPath: $(Pipeline.Workspace)/candidate
+    - script: python3 -I ops/release.py verify "$(Pipeline.Workspace)/candidate"
+      displayName: Verify CI result, current main, SHA, digest and all ZIP entries
+      env:
+        READ_BUILD_TOKEN: $(System.AccessToken)
+        REQUEST_CI_ID: ${{ parameters.ciId }}
+        REQUEST_SHA: ${{ parameters.commit }}
+        REQUEST_DIGEST: ${{ parameters.digest }}
+
+- stage: Production
+  dependsOn: Inspect
+  condition: and(succeeded(), eq(dependencies.Inspect.result, 'Succeeded'), eq(variables['Build.Reason'], 'Manual'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+  lockBehavior: sequential
+  jobs:
+  - deployment: AppService
+    environment: web-ai-chatbot-production
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - download: none
+          - checkout: self
+            clean: true
+            fetchDepth: 2
+            fetchTags: false
+            persistCredentials: false
+          - task: DownloadPipelineArtifact@2
+            inputs:
+              buildType: specific
+              project: $(System.TeamProjectId)
+              definition: '12'
+              buildVersionToDownload: specific
+              pipelineId: ${{ parameters.ciId }}
+              artifactName: web-release
+              targetPath: $(Pipeline.Workspace)/candidate
+          - script: python3 -I ops/release.py verify "$(Pipeline.Workspace)/candidate"
+            displayName: Verify CI result, current main, SHA, digest and all ZIP entries
+            env:
+              READ_BUILD_TOKEN: $(System.AccessToken)
+              REQUEST_CI_ID: ${{ parameters.ciId }}
+              REQUEST_SHA: ${{ parameters.commit }}
+              REQUEST_DIGEST: ${{ parameters.digest }}
+          - task: AzureCLI@2
+            inputs:
+              azureSubscription: pipeline_web-ai-chatbot
+              scriptType: bash
+              scriptLocation: inlineScript
+              visibleAzLogin: false
+              inlineScript: |
+                set -euo pipefail
+                az account show --only-show-errors --output none
