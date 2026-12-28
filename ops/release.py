@@ -43,6 +43,7 @@ def source(e, cd=False):
     require(commit == e["BUILD_SOURCEVERSION"] and re.fullmatch("[a-f0-9]{40}", commit), "checkout")
     require(re.fullmatch("[1-9][0-9]*", e["BUILD_BUILDID"]), "run")
     if cd:
+        require(e["SYSTEM_DEFINITIONID"] == "13", "CD definition")
         require(reason == "Manual" and ref == MAIN, "manual main only")
     else:
         require(e["SYSTEM_DEFINITIONID"] == "12", "CI definition")
@@ -105,7 +106,8 @@ def verify(e, folder, build, live):
     require(build["definition"]["id"] == 12 and str(build["id"]) == run and
             build["project"]["id"].lower() == PROJECT and
             build["repository"]["type"] == "GitHub" and
-            build["repository"]["name"].lower() == REPO and
+            build["repository"]["id"].lower() == REPO and
+            (build["repository"].get("name") or REPO).lower() == REPO and
             build["sourceBranch"] == MAIN and build["sourceVersion"] == commit,
             "build provenance")
     require({p.name for p in folder.iterdir()} == {"app.zip", "manifest.json"} and
